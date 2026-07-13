@@ -2,6 +2,7 @@ import logging
 import os
 import select
 import socket
+import ssl
 from typing import Any, Optional, Type
 
 from hl7.client import MLLPClient
@@ -10,6 +11,38 @@ from hl7apy.consts import MLLP_ENCODING_CHARS
 logger = logging.getLogger(__name__)
 ENCODING_CHARS = MLLP_ENCODING_CHARS.SB + MLLP_ENCODING_CHARS.EB + MLLP_ENCODING_CHARS.CR
 WINDOWS_OS = "nt"
+
+
+def _tls_enabled() -> bool:
+    return os.getenv("HL7_MLLP_TLS_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
+
+
+def build_client_tls_context() -> Optional[ssl.SSLContext]:
+    """Build the TLS context for outbound MLLP, or None when TLS is disabled.
+
+    Outbound MLLP is plaintext by default (unchanged behaviour). When
+    HL7_MLLP_TLS_ENABLED is set, the connection is wrapped in TLS with server
+    certificate verification and hostname checking on (via
+    ssl.create_default_context), so patient data is encrypted in transit and
+    the receiver's identity is verified — closing the previous MITM exposure.
+
+    Optional env:
+      * HL7_MLLP_TLS_CA_FILE — CA bundle to trust (e.g. the corporate CA);
+        defaults to the system trust store.
+      * HL7_MLLP_TLS_CLIENT_CERT_FILE / HL7_MLLP_TLS_CLIENT_KEY_FILE — client
+        certificate + key for mutual TLS.
+    """
+    if not _tls_enabled():
+        return None
+    context = ssl.create_default_context(ssl.Purpose.SERVER_AUTH)
+    ca_file = os.getenv("HL7_MLLP_TLS_CA_FILE", "").strip()
+    if ca_file:
+        context.load_verify_locations(ca_file)
+    cert_file = os.getenv("HL7_MLLP_TLS_CLIENT_CERT_FILE", "").strip()
+    key_file = os.getenv("HL7_MLLP_TLS_CLIENT_KEY_FILE", "").strip()
+    if cert_file and key_file:
+        context.load_cert_chain(cert_file, key_file)
+    return context
 
 
 def is_socket_closed(sock: socket.socket) -> bool:
@@ -46,6 +79,11 @@ class HL7SubscriptionSenderClient:
 
     def _create_mllp_client(self) -> MLLPClient:
         mllp_client = MLLPClient(self.receiver_mllp_hostname, self.receiver_mllp_port)
+        tls_context = build_client_tls_context()
+        if tls_context is not None:
+            mllp_client.socket = tls_context.wrap_socket(
+                mllp_client.socket, server_hostname=self.receiver_mllp_hostname
+            )
         mllp_client.socket.settimeout(self.ack_timeout_seconds)
         return mllp_client
 

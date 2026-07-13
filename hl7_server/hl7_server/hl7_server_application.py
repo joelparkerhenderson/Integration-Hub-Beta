@@ -13,7 +13,7 @@ from message_bus_lib.servicebus_client_factory import ServiceBusClientFactory
 from metric_sender_lib.metric_sender import MetricSender
 
 from hl7_server.hl7_validator import HL7Validator
-from hl7_server.size_limited_mllp_server import SizeLimitedMLLPServer
+from hl7_server.size_limited_mllp_server import SizeLimitedMLLPServer, build_server_tls_context
 
 from .app_config import AppConfig
 from .error_handler import ErrorHandler
@@ -116,7 +116,12 @@ class Hl7ServerApplication:
 
         try:
             self._server = SizeLimitedMLLPServer(
-                self.HOST, self.PORT, handlers, app_config.max_message_size_bytes, self.event_logger
+                self.HOST,
+                self.PORT,
+                handlers,
+                app_config.max_message_size_bytes,
+                self.event_logger,
+                tls_context=build_server_tls_context(),
             )
             self._server_thread = threading.Thread(target=self._server.serve_forever)
             self._server_thread.start()
