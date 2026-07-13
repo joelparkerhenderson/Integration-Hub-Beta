@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hmac
+import os
 from collections.abc import AsyncGenerator
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import asynccontextmanager
@@ -9,7 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -56,7 +58,33 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:  # noqa: ARG001
     reader.close()
 
 
-app = FastAPI(title="BusWatch", version="0.1.0", lifespan=lifespan)
+def _require_auth(request: Request) -> None:
+    """Optional bearer-token gate for all routes.
+
+    BusWatch can read/render/purge Service Bus message bodies, so when it is
+    reachable by anyone other than a local developer it must be authenticated.
+    If BUSWATCH_AUTH_TOKEN is set, every request must present a matching
+    `Authorization: Bearer <token>` header; the comparison is constant-time.
+    If the variable is unset (the default for local emulator use), no token is
+    required. Pair BUSWATCH_AUTH_TOKEN with BUSWATCH_ALLOW_REAL_NAMESPACE
+    whenever BusWatch is pointed at anything beyond the local emulator.
+    """
+    expected = os.getenv("BUSWATCH_AUTH_TOKEN", "").strip()
+    if not expected:
+        return
+    header = request.headers.get("Authorization", "")
+    prefix = "Bearer "
+    presented = header[len(prefix):] if header.startswith(prefix) else ""
+    if not presented or not hmac.compare_digest(presented, expected):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+
+app = FastAPI(
+    title="BusWatch",
+    version="0.1.0",
+    lifespan=lifespan,
+    dependencies=[Depends(_require_auth)],
+)
 app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
 
 

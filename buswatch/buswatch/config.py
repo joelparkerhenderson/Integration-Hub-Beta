@@ -84,6 +84,25 @@ def _read_setting(name: str, default: str, config_values: dict[str, str]) -> str
 
 
 
+def _is_emulator_connection_string(connection_string: str) -> bool:
+    """Whether the connection string targets the local Service Bus emulator.
+
+    The emulator connection string carries `UseDevelopmentEmulator=true` and
+    points at a local host; a real Azure namespace uses
+    `<name>.servicebus.windows.net`.
+    """
+    lowered = connection_string.lower()
+    return (
+        "usedevelopmentemulator=true" in lowered
+        or "endpoint=sb://localhost" in lowered
+        or "sb-emulator" in lowered
+    )
+
+
+def _is_truthy(value: str) -> bool:
+    return value.strip().lower() in ("1", "true", "yes", "on")
+
+
 def get_settings() -> Settings:
     """Build and validate the settings object used by the app.
 
@@ -102,10 +121,29 @@ def get_settings() -> Settings:
     if max_parallel_queue_fetches < 1:
         raise ValueError("BUSWATCH_MAX_PARALLEL_QUEUE_FETCHES must be >= 1")
 
+    connection_string = _read_setting(
+        "SERVICEBUS_CONNECTION_STRING", DEFAULT_CONNECTION_STRING, config_values
+    )
+
+    # BusWatch renders, copies and downloads raw Service Bus message bodies with
+    # no redaction. Pointed at a real namespace it would expose live HL7 patient
+    # data to any browser that can reach it. Refuse to start against a
+    # non-emulator namespace unless the operator has explicitly opted in.
+    if not _is_emulator_connection_string(connection_string) and not _is_truthy(
+        _read_setting("BUSWATCH_ALLOW_REAL_NAMESPACE", "", config_values)
+    ):
+        raise RuntimeError(
+            "SERVICEBUS_CONNECTION_STRING does not target the local Service Bus "
+            "emulator. BusWatch displays raw message bodies (which may contain "
+            "patient data) without redaction and is not access-controlled by "
+            "default. Refusing to start against a real namespace. Set "
+            "BUSWATCH_ALLOW_REAL_NAMESPACE=true to override, and ensure "
+            "authentication (BUSWATCH_AUTH_TOKEN) and restricted network access "
+            "are in place first."
+        )
+
     return Settings(
-        servicebus_connection_string=_read_setting(
-            "SERVICEBUS_CONNECTION_STRING", DEFAULT_CONNECTION_STRING, config_values
-        ),
+        servicebus_connection_string=connection_string,
         queue_names=queue_names,
         peek_count=peek_count,
         detail_search_limit=detail_search_limit,
