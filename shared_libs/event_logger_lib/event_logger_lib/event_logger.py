@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import os
 from dataclasses import asdict
@@ -10,6 +11,48 @@ from azure.monitor.opentelemetry import configure_azure_monitor
 from .log_event import LogEvent, EventType
 
 logger = logging.getLogger(__name__)
+
+# HL7 v2 messages carry a PID segment with full patient demographics (NHS number,
+# name, DOB, address). Telemetry sinks (Azure Monitor / Application Insights) and
+# stdout logs typically have a broader access audience than the clinical message
+# store, so the raw body must never be emitted there. By default we replace it with
+# a non-reversible SHA-256 digest (for cross-event correlation) plus its length.
+# The raw body is only ever persisted in the access-controlled SQL store.
+_MESSAGE_CONTENT_KEY = "message_content"
+
+
+def _log_message_content_enabled() -> bool:
+    """Whether raw message bodies may be written to logs/telemetry.
+
+    Off by default. Intended only for local debugging against synthetic data;
+    it must never be enabled in an environment that processes real patient data.
+    """
+    return os.getenv("EVENT_LOGGER_LOG_MESSAGE_CONTENT", "false").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+
+
+def _redact_event_dict(event_dict: dict) -> dict:
+    """Strip the raw HL7 body from an outgoing event, replacing it with a hash.
+
+    Returns a new dict; the input is not mutated. When content logging is
+    explicitly enabled the dict is returned unchanged.
+    """
+    if _log_message_content_enabled():
+        return event_dict
+
+    redacted = dict(event_dict)
+    content = redacted.pop(_MESSAGE_CONTENT_KEY, None)
+    if content is not None:
+        content_str = content if isinstance(content, str) else str(content)
+        redacted["message_content_sha256"] = hashlib.sha256(
+            content_str.encode("utf-8", errors="replace")
+        ).hexdigest()
+        redacted["message_content_length"] = len(content_str)
+    return redacted
 
 
 class EventLogger:
@@ -219,6 +262,9 @@ class EventLogger:
                     event_dict["otel_span_id"] = format(ctx.span_id, "016x")
             except ImportError:
                 pass  # opentelemetry not installed — skip trace correlation
+
+            # Never let raw patient data reach telemetry/stdout (PHI protection).
+            event_dict = _redact_event_dict(event_dict)
 
             if self.azure_monitor_enabled:
                 logger.info("Integration Hub Event", extra=event_dict)

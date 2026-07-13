@@ -1,3 +1,4 @@
+import hashlib
 import json
 import unittest
 from datetime import datetime, timezone
@@ -31,7 +32,12 @@ class TestAuditServiceClient(unittest.TestCase):
         self.assertEqual(sent_data["workflow_id"], self.workflow_id)
         self.assertEqual(sent_data["microservice_id"], self.microservice_id)
         self.assertEqual(sent_data["event_type"], "MESSAGE_RECEIVED")
-        self.assertEqual(sent_data["message_content"], message_content)
+        # PHI protection: raw HL7 body is redacted to a digest by default.
+        self.assertNotIn("message_content", sent_data)
+        self.assertEqual(
+            sent_data["message_content_sha256"],
+            hashlib.sha256(message_content.encode("utf-8", errors="replace")).hexdigest(),
+        )
         self.assertEqual(sent_data["validation_result"], validation_result)
 
     @patch('message_bus_lib.audit_service_client.datetime')

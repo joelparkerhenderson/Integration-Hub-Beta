@@ -1,3 +1,4 @@
+import hashlib
 import os
 import unittest
 from datetime import datetime, timezone
@@ -47,7 +48,14 @@ class TestEventLogger(unittest.TestCase):
         self.assertEqual(extra["workflow_id"], self.workflow_id)
         self.assertEqual(extra["microservice_id"], self.microservice_id)
         self.assertEqual(extra["event_type"], event_type)
-        self.assertEqual(extra["message_content"], message_content)
+        # PHI protection: the raw HL7 body must never reach telemetry. It is
+        # replaced by a non-reversible digest + length for correlation.
+        self.assertNotIn("message_content", extra)
+        expected_digest = hashlib.sha256(
+            message_content.encode("utf-8", errors="replace")
+        ).hexdigest()
+        self.assertEqual(extra["message_content_sha256"], expected_digest)
+        self.assertEqual(extra["message_content_length"], len(message_content))
         self.assertEqual(extra["timestamp"], timestamp)
 
         if validation_result is not None:
@@ -171,7 +179,10 @@ class TestEventLogger(unittest.TestCase):
         self.assertIn("'workflow_id': 'test-workflow'", logged_message)
         self.assertIn("'microservice_id': 'test-service'", logged_message)
         self.assertIn("'event_type': 'MESSAGE_RECEIVED'", logged_message)
-        self.assertIn("'message_content': 'Test HL7 Message'", logged_message)
+        # Raw body is redacted even on the stdout fallback path.
+        self.assertNotIn("'message_content':", logged_message)
+        self.assertNotIn("Test HL7 Message", logged_message)
+        self.assertIn("message_content_sha256", logged_message)
         self.assertIn("'validation_result': 'Valid'", logged_message)
         self.assertIn("'timestamp': '2023-01-01T12:00:00+00:00'", logged_message)
 
@@ -352,6 +363,29 @@ class TestEventLogger(unittest.TestCase):
                             client_id=insights_uami_client_id
                         )
                         mock_default_cred.assert_not_called()
+
+    @patch("event_logger_lib.event_logger.datetime")
+    @patch("event_logger_lib.event_logger.logger")
+    def test_message_content_included_when_override_enabled(
+        self, mock_logger: MagicMock, mock_datetime: MagicMock
+    ) -> None:
+        # Arrange: opt back in to raw-body logging (debug/synthetic-data only).
+        event_logger = self.event_logger
+        mock_datetime.now.return_value = datetime(
+            2025, 1, 1, 12, 0, 0, tzinfo=timezone.utc
+        )
+        message_content = "Test HL7 Message"
+
+        # Act
+        with patch.dict(
+            os.environ, {"EVENT_LOGGER_LOG_MESSAGE_CONTENT": "true"}
+        ):
+            event_logger.log_message_received(message_content)
+
+        # Assert: raw content present, no digest added.
+        extra = mock_logger.info.call_args[1]["extra"]
+        self.assertEqual(extra["message_content"], message_content)
+        self.assertNotIn("message_content_sha256", extra)
 
     def test_initialization_with_default_credential_scenarios(self):
         test_cases = [
