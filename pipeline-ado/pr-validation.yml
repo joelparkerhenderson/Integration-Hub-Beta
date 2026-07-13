@@ -20,6 +20,8 @@ pr:
       - hl7_pims_transformer/**
       - buswatch/**
       - message_store_service/**
+      - message_replay_job/**
+      - dashboard/**
       - shared_libs/**
       - pipeline-ado/**
 
@@ -95,7 +97,9 @@ stages:
                 "hl7_chemo_transformer|Chemo HL7 Transformer||unittest"
                 "hl7_pims_transformer|PIMS HL7 Transformer||unittest"
                 "message_store_service|Message Store Service||unittest"
+                "message_replay_job|Message Replay Job||unittest"
                 "buswatch|BusWatch||unittest"
+                "dashboard|Dashboard||pytest"
                 "shared_libs/message_bus_lib|Message Bus Library|message_bus_lib|unittest"
                 "shared_libs/event_logger_lib|Event Logger Library|event_logger_lib|unittest"
                 "shared_libs/health_check_lib|Health Check Library|health_check_lib|unittest"

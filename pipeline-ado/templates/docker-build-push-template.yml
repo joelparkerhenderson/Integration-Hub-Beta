@@ -9,6 +9,9 @@ parameters:
   buildContext: ''
   additionalContexts: '' # Optional: Additional build contexts (e.g., "shared_libs=./shared_libs,ca-certs=./ca-certs")
   enableVulnerabilityScanning: true
+  # Fail the build on CRITICAL container vulnerabilities when building the
+  # release branch (main). On other branches the scan is informational.
+  failScanOnCritical: true
   enableImageSigning: false
   retainImageCount: 50
   SEMANTIC_VERSION: ''
@@ -165,44 +168,69 @@ jobs:
       - ${{ if eq(parameters.enableVulnerabilityScanning, true) }}:
         - task: AzureCLI@2
           displayName: 'Container Vulnerability Scanning'
-          continueOnError: true
+          # NOTE: continueOnError intentionally removed. The script decides
+          # whether to fail (CRITICAL on the release branch) via its exit code.
           inputs:
             azureSubscription: ${{ parameters.azureServiceConnection }}
             scriptType: 'bash'
             scriptLocation: 'inlineScript'
             inlineScript: |
+              set -euo pipefail
               echo "##[group]Container Vulnerability Scanning"
-              
-              # Verify image exists in registry
+
               IMAGE_TAG="$(DOCKER_REGISTRY)/$(IMAGE_NAME):$(Build.BuildId)-$(SHORT_SHA)"
-              
+
               SCAN_RESULT=$(az acr repository show-tags \
                 --name ${{ parameters.acrName }} \
                 --repository ${{ parameters.appName }} \
                 --query "[?contains(name, '$(Build.BuildId)')].name | [0]" -o tsv)
-              
-              if [ -n "$SCAN_RESULT" ]; then
-                echo "✅ Image successfully pushed: $SCAN_RESULT"
-                echo "🔍 Running Trivy container vulnerability scan..."
-                
-                # Run Trivy scan - always warn, never fail build
-                if command -v trivy &> /dev/null; then
-                  trivy image --exit-code 0 \
-                    --severity HIGH,CRITICAL \
-                    --format table \
-                    $IMAGE_TAG || {
-                    echo "##[warning]Vulnerabilities found in container image"
-                    echo "##[warning]Consider addressing these vulnerabilities before production deployment"
-                  }
-                else
-                  echo "##[warning]Trivy not available - skipping container vulnerability scan"
-                fi
-                
-                echo "##[section]Container security scan completed"
-              else
-                echo "##[warning]Image not found in registry - skipping vulnerability scan"
+
+              if [ -z "$SCAN_RESULT" ]; then
+                echo "##[error]Image not found in registry - cannot scan. Failing rather than shipping unscanned."
+                exit 1
               fi
+              echo "✅ Image successfully pushed: $SCAN_RESULT"
+
+              if ! command -v trivy &> /dev/null; then
+                echo "##[error]Trivy not available - cannot verify container security. Failing the build."
+                exit 1
+              fi
+
+              # 1) Human-readable report of HIGH + CRITICAL findings (never fails).
+              echo "🔍 Trivy report (HIGH, CRITICAL):"
+              trivy image --exit-code 0 --severity HIGH,CRITICAL --format table "$IMAGE_TAG" || true
+
+              # 2) Generate a CycloneDX SBOM and stage it as a build artifact for provenance.
+              SBOM_PATH="$(Build.ArtifactStagingDirectory)/sbom-${{ parameters.appName }}.cdx.json"
+              trivy image --format cyclonedx --output "$SBOM_PATH" "$IMAGE_TAG" || \
+                echo "##[warning]SBOM generation failed"
+
+              # 3) Gating scan: CRITICAL findings fail the build on the release branch.
+              IS_RELEASE="false"
+              if [ "$(Build.SourceBranch)" = "refs/heads/main" ]; then IS_RELEASE="true"; fi
+
+              if trivy image --exit-code 1 --severity CRITICAL --ignore-unfixed --format table "$IMAGE_TAG"; then
+                echo "##[section]No CRITICAL (fixable) vulnerabilities found"
+              else
+                if [ "${{ parameters.failScanOnCritical }}" = "True" ] && [ "$IS_RELEASE" = "true" ]; then
+                  echo "##[error]CRITICAL vulnerabilities found in container image on release branch. Failing build."
+                  echo "##[endgroup]"
+                  exit 1
+                else
+                  echo "##[warning]CRITICAL vulnerabilities found. Not a release build (or gating disabled) - warning only."
+                fi
+              fi
+
+              echo "##[section]Container security scan completed"
               echo "##[endgroup]"
+
+        - task: PublishBuildArtifacts@1
+          displayName: 'Publish SBOM'
+          condition: succeededOrFailed()
+          inputs:
+            PathtoPublish: '$(Build.ArtifactStagingDirectory)/sbom-${{ parameters.appName }}.cdx.json'
+            ArtifactName: 'sbom'
+            publishLocation: 'Container'
       
       # Optional: Image signing with Notation (requires setup)
       - ${{ if eq(parameters.enableImageSigning, true) }}:
