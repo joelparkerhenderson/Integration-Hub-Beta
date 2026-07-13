@@ -4,6 +4,8 @@ import os
 from dataclasses import dataclass
 
 DEFAULT_MAX_MESSAGE_SIZE_BYTES = 1048576  # 1MB - default message size limit for HL7 messages
+DEFAULT_MAX_CONNECTIONS = 100  # cap on concurrent MLLP connections (DoS hardening)
+DEFAULT_CONNECTION_DEADLINE_SECONDS = 30.0  # absolute per-connection read budget
 
 
 @dataclass
@@ -25,6 +27,8 @@ class AppConfig:
     hl7_validation_flow: str | None = None
     hl7_validation_standard: str | None = None
     max_message_size_bytes: int = DEFAULT_MAX_MESSAGE_SIZE_BYTES
+    max_connections: int = DEFAULT_MAX_CONNECTIONS
+    connection_deadline_seconds: float = DEFAULT_CONNECTION_DEADLINE_SECONDS
 
     @staticmethod
     def read_env_config() -> AppConfig:
@@ -55,7 +59,26 @@ class AppConfig:
             hl7_validation_flow=_read_env("HL7_VALIDATION_FLOW"),
             hl7_validation_standard=_read_env("HL7_VALIDATION_STANDARD"),
             max_message_size_bytes=_read_and_validate_message_size(),
+            max_connections=_read_positive_int_env("MAX_CONCURRENT_CONNECTIONS", DEFAULT_MAX_CONNECTIONS),
+            connection_deadline_seconds=_read_positive_float_env(
+                "CONNECTION_DEADLINE_SECONDS", DEFAULT_CONNECTION_DEADLINE_SECONDS
+            ),
         )
+
+
+def _read_positive_int_env(name: str, default: int) -> int:
+    value = _read_int_env(name)
+    if value is None or value <= 0:
+        return default
+    return value
+
+
+def _read_positive_float_env(name: str, default: float) -> float:
+    raw = os.getenv(name)
+    if raw is None or raw.strip() == "":
+        return default
+    parsed = float(raw)
+    return parsed if parsed > 0 else default
 
 
 def _read_and_validate_message_size() -> int:

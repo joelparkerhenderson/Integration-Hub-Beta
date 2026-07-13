@@ -112,6 +112,28 @@ class TestSizeLimitedMLLPRequestHandler(unittest.TestCase):
 
         self.mock_event_logger.log_message_failed.assert_not_called()
 
+    @patch('hl7_server.size_limited_mllp_request_handler.time')
+    @patch('hl7_server.size_limited_mllp_request_handler.logger')
+    def test_connection_closed_when_read_deadline_exceeded(
+        self, mock_logger: Mock, mock_time: Mock
+    ) -> None:
+        handler = self._create_handler_instance(max_size=1000)
+        # Explicit numeric deadline so the handler enforces it (a bare Mock
+        # attribute would be treated as "no deadline").
+        handler.server.connection_deadline_seconds = 5
+
+        # start_time = monotonic() -> 0; first loop check -> 100 (> 5s budget).
+        mock_time.monotonic.side_effect = [0.0, 100.0]
+
+        # Valid start block, then the client trickles (never sends end block).
+        handler.request.recv.side_effect = [self.start_block, b"MSH|slow"]
+
+        handler.handle()
+
+        handler.request.close.assert_called_once()
+        mock_logger.warning.assert_called()
+        self.assertIn("read deadline", mock_logger.warning.call_args[0][0])
+
 
 if __name__ == '__main__':
     unittest.main()

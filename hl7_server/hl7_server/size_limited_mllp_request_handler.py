@@ -1,5 +1,6 @@
 import logging
 import socket
+import time
 from typing import Optional
 
 from event_logger_lib.event_logger import EventLogger
@@ -14,6 +15,15 @@ class SizeLimitedMLLPRequestHandler(MLLPRequestHandler):
     def handle(self) -> None:
         max_message_size: int = getattr(self.server, 'max_message_size_bytes')
         event_logger: Optional[EventLogger] = getattr(self.server, 'event_logger', None)
+
+        # Absolute wall-clock budget for reading one complete message. This
+        # bounds slow-read / trickle connections that the per-recv socket
+        # timeout alone cannot (each recv resets that timeout). Only enforced
+        # when the server provides a real numeric value.
+        deadline_seconds = getattr(self.server, 'connection_deadline_seconds', None)
+        if not isinstance(deadline_seconds, (int, float)) or isinstance(deadline_seconds, bool):
+            deadline_seconds = None
+        start_time = time.monotonic()
 
         end_seq = self.eb + self.cr
         accumulated_data = b""
@@ -35,6 +45,16 @@ class SizeLimitedMLLPRequestHandler(MLLPRequestHandler):
 
         while not self._has_end_sequence(accumulated_data, end_seq):
             try:
+                # Enforce the absolute per-connection deadline.
+                if deadline_seconds is not None and (time.monotonic() - start_time) > deadline_seconds:
+                    logger.warning(
+                        "MLLP connection exceeded read deadline of %ss after %s bytes; closing",
+                        deadline_seconds,
+                        len(accumulated_data),
+                    )
+                    self.request.close()
+                    return
+
                 # Check size limit before reading more data
                 remaining_space = max_message_size - len(accumulated_data)
                 if remaining_space <= 0:
