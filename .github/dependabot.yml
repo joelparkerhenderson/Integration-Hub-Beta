@@ -1,0 +1,32 @@
+version: 2
+
+# Automated dependency updates. The repo builds with uv (pyproject.toml +
+# uv.lock per service and shared lib) and packages each service as a container.
+# CI runs on Azure DevOps, but Dependabot still operates on the GitHub repo and
+# keeps manifests/lockfiles and Docker base images fresh between manual reviews.
+updates:
+  # Python dependencies across every service and shared library.
+  # The `directories` glob covers all pyproject.toml / uv.lock locations.
+  - package-ecosystem: "uv"
+    directories:
+      - "/*"
+      - "/shared_libs/*"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 10
+    groups:
+      python-dependencies:
+        patterns:
+          - "*"
+    commit-message:
+      prefix: "deps"
+
+  # Base images and the uv build-tool image referenced in Dockerfiles.
+  - package-ecosystem: "docker"
+    directories:
+      - "/*"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: "deps(docker)"
