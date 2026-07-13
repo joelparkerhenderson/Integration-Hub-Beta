@@ -10,13 +10,43 @@ import os
 import types
 from unittest.mock import patch
 
+import pytest
+
 import dashboard.config as _cfg_module
+
+
+class TestFlaskSecretKey:
+    """The Flask session key must never fall back to a shipped constant."""
+
+    def teardown_method(self) -> None:
+        importlib.reload(_cfg_module)
+
+    def test_uses_env_value_when_set(self) -> None:
+        with patch.dict(
+            os.environ, {"FLASK_SECRET_KEY": "a-real-secret"}, clear=True
+        ), patch("dotenv.load_dotenv"):
+            importlib.reload(_cfg_module)
+            assert _cfg_module.FLASK_SECRET_KEY == "a-real-secret"
+
+    def test_fails_fast_in_production_when_unset(self) -> None:
+        with patch.dict(os.environ, {}, clear=True), patch("dotenv.load_dotenv"):
+            with pytest.raises(RuntimeError, match="FLASK_SECRET_KEY"):
+                importlib.reload(_cfg_module)
+
+    def test_generates_ephemeral_key_in_dev(self) -> None:
+        with patch.dict(
+            os.environ, {"FLASK_DEBUG": "true"}, clear=True
+        ), patch("dotenv.load_dotenv"):
+            importlib.reload(_cfg_module)
+            # A generated key is present and is clearly not the old shipped default.
+            assert _cfg_module.FLASK_SECRET_KEY
+            assert _cfg_module.FLASK_SECRET_KEY != "dev-secret-key-change-in-production"
 
 
 class TestConfigDefaults:
     def _load_config(self, env: dict) -> types.ModuleType:
         """Re-import config module with a patched environment."""
-        with patch.dict(os.environ, env, clear=True), patch("dotenv.load_dotenv"):
+        with patch.dict(os.environ, {"FLASK_SECRET_KEY": "test-secret-key", **env}, clear=True), patch("dotenv.load_dotenv"):
             importlib.reload(_cfg_module)
             return _cfg_module
 
@@ -49,7 +79,7 @@ class TestEnvironmentLabel:
     """Tests for ENVIRONMENT_LABEL parsing from AZURE_RESOURCE_GROUP."""
 
     def _load_config(self, env: dict) -> types.ModuleType:
-        with patch.dict(os.environ, env, clear=True), patch("dotenv.load_dotenv"):
+        with patch.dict(os.environ, {"FLASK_SECRET_KEY": "test-secret-key", **env}, clear=True), patch("dotenv.load_dotenv"):
             importlib.reload(_cfg_module)
             return _cfg_module
 
@@ -143,7 +173,7 @@ class TestEnvironmentColour:
     """Tests for ENVIRONMENT_COLOR resolution."""
 
     def _load_config(self, env: dict) -> types.ModuleType:
-        with patch.dict(os.environ, env, clear=True), patch("dotenv.load_dotenv"):
+        with patch.dict(os.environ, {"FLASK_SECRET_KEY": "test-secret-key", **env}, clear=True), patch("dotenv.load_dotenv"):
             importlib.reload(_cfg_module)
             return _cfg_module
 

@@ -1,9 +1,13 @@
+import logging
 import os
+import secrets
 from pathlib import Path
 
 from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).parent.parent / ".env", override=False)
+
+_config_log = logging.getLogger(__name__)
 
 # Azure credentials
 AZURE_TENANT_ID = os.getenv("AZURE_TENANT_ID", "")
@@ -100,8 +104,45 @@ AZURE_CONTAINER_APPS_ENVIRONMENT = os.getenv("AZURE_CONTAINER_APPS_ENVIRONMENT",
 AZURE_CONTAINER_APPS_RESOURCE_GROUP = os.getenv("AZURE_CONTAINER_APPS_RESOURCE_GROUP", AZURE_RESOURCE_GROUP)
 
 # Flask
-FLASK_SECRET_KEY = os.getenv("FLASK_SECRET_KEY", "dev-secret-key-change-in-production")
 FLASK_DEBUG = os.getenv("FLASK_DEBUG", "false").lower() == "true"
+
+
+def _resolve_flask_secret_key() -> str:
+    """Resolve the Flask session-signing key without a shipped default.
+
+    Flask signs session cookies with this key; a known constant lets anyone
+    forge/modify sessions. Previously it fell back to a hardcoded value
+    ("dev-secret-key-change-in-production") that is also published in the
+    README, so any deployment missing the env var silently used a public key.
+
+    Policy:
+      * If FLASK_SECRET_KEY is set (non-blank), use it.
+      * Otherwise, in local/dev only (FLASK_DEBUG=true or DEMO_MODE=true),
+        generate a random ephemeral key so developers can run without config.
+        Sessions do not survive a restart, which is fine for dev.
+      * Otherwise (production), fail fast at startup rather than boot insecure.
+    """
+    key = os.getenv("FLASK_SECRET_KEY", "").strip()
+    if key:
+        return key
+
+    is_dev = FLASK_DEBUG or os.getenv("DEMO_MODE", "false").lower() == "true"
+    if is_dev:
+        _config_log.warning(
+            "FLASK_SECRET_KEY is not set; generating an ephemeral random key for "
+            "local/dev use. Sessions will not persist across restarts. Set "
+            "FLASK_SECRET_KEY in any shared or production environment."
+        )
+        return secrets.token_urlsafe(32)
+
+    raise RuntimeError(
+        "FLASK_SECRET_KEY environment variable is not set. Refusing to start with "
+        "a default/guessable session-signing key. Set FLASK_SECRET_KEY to a strong "
+        "random secret (e.g. `python -c \"import secrets; print(secrets.token_urlsafe(32))\"`)."
+    )
+
+
+FLASK_SECRET_KEY = _resolve_flask_secret_key()
 
 # Alert thresholds
 QUEUE_WARNING_THRESHOLD = int(os.getenv("QUEUE_WARNING_THRESHOLD", "10"))

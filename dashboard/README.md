@@ -38,7 +38,7 @@ docker run -p 8080:8080 --env-file dashboard.env integration-hub-dashboard
 | `AZURE_LOG_ANALYTICS_WORKSPACE_ID` | Log Analytics workspace ID | — |
 | `AZURE_CONTAINER_APPS_ENVIRONMENT` | Container Apps environment name | — |
 | `AZURE_CA_CERT_FILE` | Optional PEM/DER corporate CA certificate file appended to the trust bundle for Azure HTTPS calls | — |
-| `FLASK_SECRET_KEY` | Flask session secret | `dev-secret-key-change-in-production` |
+| `FLASK_SECRET_KEY` | Flask session secret. **Required in production** — the app refuses to start without it. In dev (`FLASK_DEBUG=true` or `DEMO_MODE=true`) an ephemeral random key is generated if unset. | — (required) |
 | `QUEUE_WARNING_THRESHOLD` | Active message count warning level | `10` |
 | `QUEUE_CRITICAL_THRESHOLD` | Active message count critical level | `50` |
 | `DLQ_WARNING_THRESHOLD` | Dead-letter count alert level | `1` |
