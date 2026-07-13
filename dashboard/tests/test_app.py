@@ -250,3 +250,35 @@ class TestEnvLoading:
 
         assert os.environ["AZURE_RESOURCE_GROUP"] == "from-file"
         assert os.environ["AZURE_SERVICE_BUS_NAMESPACE"] == "pre-set"
+
+
+class TestAuthGate:
+    """The deny-by-default authentication gate (EasyAuth principal)."""
+
+    def test_disabled_under_testing(self, client: FlaskClient) -> None:
+        # With TESTING set (the fixture), the gate is bypassed so route tests
+        # can run without injecting a principal header.
+        response = client.get("/healthz")
+        assert response.status_code == 200
+
+    def test_rejects_request_without_principal_when_enabled(self, client: FlaskClient) -> None:
+        with patch("dashboard.app._auth_enabled", return_value=True):
+            response = client.get("/api/status")
+        assert response.status_code == 401
+
+    def test_allows_request_with_principal_when_enabled(self, client: FlaskClient) -> None:
+        with (
+            patch("dashboard.app._auth_enabled", return_value=True),
+            patch("dashboard.app.get_queues", return_value=[]),
+            patch("dashboard.app.get_exceptions", return_value=[]),
+            patch("dashboard.app.get_container_apps_metrics", return_value={}),
+        ):
+            response = client.get(
+                "/api/status", headers={"X-MS-CLIENT-PRINCIPAL-ID": "user-123"}
+            )
+        assert response.status_code != 401
+
+    def test_healthz_exempt_even_when_enabled(self, client: FlaskClient) -> None:
+        with patch("dashboard.app._auth_enabled", return_value=True):
+            response = client.get("/healthz")
+        assert response.status_code == 200

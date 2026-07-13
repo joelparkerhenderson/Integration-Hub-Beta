@@ -16,7 +16,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Any, Callable
 
-from flask import Flask, Response, jsonify, make_response, redirect, render_template, request, session, url_for
+from flask import Flask, Response, abort, jsonify, make_response, redirect, render_template, request, session, url_for
 from flask_babel import Babel  # type: ignore[import-untyped]
 
 import dashboard.config as config
@@ -149,6 +149,49 @@ log = logging.getLogger(__name__)
 
 app = Flask(__name__)
 app.secret_key = config.FLASK_SECRET_KEY
+
+# ---------------------------------------------------------------------------
+# Authentication gate (deny-by-default)
+# ---------------------------------------------------------------------------
+# The dashboard exposes live operational data and state-changing endpoints
+# (alarm config, pausing the alarms that detect clinical-data outages). It must
+# not be reachable by anyone who can merely route to its port. We rely on
+# platform authentication at the ingress — Azure Container Apps / App Service
+# EasyAuth (Entra ID) — which, once enforced, injects a signed client-principal
+# header on every forwarded request. This gate refuses any request that lacks
+# that principal, so a misconfigured/absent ingress fails closed rather than
+# exposing the app.
+#
+# Enabled by default in production; bypassed for local dev (FLASK_DEBUG /
+# DEMO_MODE) and under test. Set DASHBOARD_AUTH_ENABLED=false only to
+# deliberately accept running without app-level auth (e.g. an environment that
+# enforces access purely at the network layer).
+
+# EasyAuth injects these once authentication is enforced at the ingress.
+_PRINCIPAL_HEADERS = ("X-MS-CLIENT-PRINCIPAL-ID", "X-MS-CLIENT-PRINCIPAL")
+# Liveness/readiness probes are unauthenticated by design.
+_AUTH_EXEMPT_PATHS = frozenset({"/healthz"})
+
+
+def _auth_enabled() -> bool:
+    if config.FLASK_DEBUG or config.DEMO_MODE or app.config.get("TESTING"):
+        return False
+    return os.getenv("DASHBOARD_AUTH_ENABLED", "true").strip().lower() != "false"
+
+
+@app.before_request
+def _require_authenticated_principal() -> Response | None:
+    """Reject any request without an authenticated ingress principal."""
+    if not _auth_enabled():
+        return None
+    if request.path in _AUTH_EXEMPT_PATHS:
+        return None
+    if any(request.headers.get(h) for h in _PRINCIPAL_HEADERS):
+        return None
+    log.warning("Rejecting unauthenticated request to %s %s", request.method, request.path)
+    abort(401)
+    return None
+
 
 # ---------------------------------------------------------------------------
 # Internationalisation (Flask-Babel)
