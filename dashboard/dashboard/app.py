@@ -15,8 +15,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from threading import Lock
 from typing import Any, Callable
+from urllib.parse import urlparse
 
-from flask import Flask, Response, jsonify, make_response, redirect, render_template, request, session, url_for
+from flask import Flask, Response, abort, jsonify, make_response, redirect, render_template, request, session, url_for
 from flask_babel import Babel  # type: ignore[import-untyped]
 
 import dashboard.config as config
@@ -149,6 +150,51 @@ log = logging.getLogger(__name__)
 
 app = Flask(__name__)
 app.secret_key = config.FLASK_SECRET_KEY
+
+# Session-cookie hardening. SameSite=Strict prevents the cookie being sent on
+# cross-site requests (the primary CSRF defence); Secure is enabled outside
+# local dev so the cookie is only sent over HTTPS.
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Strict",
+    SESSION_COOKIE_SECURE=not config.FLASK_DEBUG,
+)
+
+# Methods that never change server state and so need no CSRF check.
+_CSRF_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "TRACE"})
+
+
+@app.before_request
+def _csrf_protect() -> Response | None:
+    """Reject cross-origin state-changing requests (CSRF defence in depth).
+
+    All mutating routes (alarm config, pause/unpause, set-language, the
+    force-refresh endpoint) are state-changing but token-less. Combined with
+    SameSite=Strict cookies, verifying that the request's Origin/Referer host
+    matches the app's own host blocks forged cross-site submissions without
+    threading a CSRF token through every form. Same-origin browser form posts
+    always carry a matching Origin; a forged cross-site post does not.
+    """
+    if request.method in _CSRF_SAFE_METHODS:
+        return None
+
+    expected_host = request.host  # host[:port] the browser addressed
+    for header in ("Origin", "Referer"):
+        value = request.headers.get(header)
+        if not value:
+            continue
+        if urlparse(value).netloc == expected_host:
+            return None
+        log.warning(
+            "Rejecting %s %s: cross-origin %s (%s != %s)",
+            request.method, request.path, header, urlparse(value).netloc, expected_host,
+        )
+        abort(403)
+
+    # State-changing request with neither Origin nor Referer — reject.
+    log.warning("Rejecting %s %s: no Origin/Referer header", request.method, request.path)
+    abort(403)
+    return None
 
 # ---------------------------------------------------------------------------
 # Internationalisation (Flask-Babel)
@@ -662,9 +708,13 @@ def api_status() -> Response:
     return jsonify(data)
 
 
-@app.route("/api/refresh")
+@app.route("/api/refresh", methods=["POST"])
 def api_refresh() -> Response:
-    """Force-refresh all caches including ARM flow discovery."""
+    """Force-refresh all caches including ARM flow discovery.
+
+    POST-only: this mutates server state (forces ARM re-discovery and busts
+    every cache entry), so it must not be reachable via GET.
+    """
     discover_flows(force=True)
     # Bust every cache entry
     with _cache_lock:

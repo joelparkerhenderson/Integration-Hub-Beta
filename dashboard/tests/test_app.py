@@ -250,3 +250,41 @@ class TestEnvLoading:
 
         assert os.environ["AZURE_RESOURCE_GROUP"] == "from-file"
         assert os.environ["AZURE_SERVICE_BUS_NAMESPACE"] == "pre-set"
+
+
+class TestCsrfProtection:
+    """The Origin/Referer CSRF guard on state-changing requests."""
+
+    def test_get_is_not_csrf_checked(self, client: FlaskClient) -> None:
+        # Safe methods bypass the guard entirely.
+        response = client.get("/healthz")
+        assert response.status_code == 200
+
+    def test_post_without_origin_is_rejected(self, client: FlaskClient) -> None:
+        response = client.post("/api/refresh")
+        assert response.status_code == 403
+
+    def test_post_with_cross_origin_is_rejected(self, client: FlaskClient) -> None:
+        response = client.post(
+            "/api/refresh", headers={"Origin": "http://evil.example.com"}
+        )
+        assert response.status_code == 403
+
+    def test_post_with_same_origin_passes_csrf_guard(self, client: FlaskClient) -> None:
+        # Same-origin Origin header passes the guard (403 would mean blocked).
+        # The endpoint itself is heavily mocked away; we only assert it is not
+        # rejected by the CSRF layer.
+        with (
+            patch("dashboard.app.discover_flows"),
+            patch("dashboard.app._get_cached_status", return_value={}),
+            patch("dashboard.app.get_active_flows", return_value={}),
+        ):
+            response = client.post(
+                "/api/refresh", headers={"Origin": "http://localhost"}
+            )
+        assert response.status_code != 403
+
+    def test_api_refresh_get_not_allowed(self, client: FlaskClient) -> None:
+        # The force-refresh endpoint is now POST-only.
+        response = client.get("/api/refresh")
+        assert response.status_code == 405

@@ -117,7 +117,7 @@ class TestAlarm1EmailOohGuard:
             patch("dashboard.app.save_alarm_config", mock_save),
             patch("dashboard.app.get_config_page_data", return_value=[]),
         ):
-            resp = client.post("/alarm-config", data=form_data)
+            resp = client.post("/alarm-config", data=form_data, headers={"Origin": "http://localhost"})
         assert resp.status_code == 200
         mock_save.assert_called_once()
         return mock_save.call_args[0][0]
@@ -170,7 +170,7 @@ class TestAlarm2EmailOohGuard:
             patch("dashboard.app.save_alarm2_config", mock_save),
             patch("dashboard.app.get_alarm2_config_page_data", return_value=[]),
         ):
-            resp = client.post("/alarm2-config", data=form_data)
+            resp = client.post("/alarm2-config", data=form_data, headers={"Origin": "http://localhost"})
         assert resp.status_code == 200
         mock_save.assert_called_once()
         return mock_save.call_args[0][0]
@@ -216,7 +216,7 @@ class TestAlarm3EmailOohGuard:
             patch("dashboard.app.save_alarm3_config", mock_save),
             patch("dashboard.app.get_alarm3_config_page_data", return_value=[]),
         ):
-            resp = client.post("/alarm3-config", data=form_data)
+            resp = client.post("/alarm3-config", data=form_data, headers={"Origin": "http://localhost"})
         assert resp.status_code == 200
         mock_save.assert_called_once()
         return mock_save.call_args[0][0]
