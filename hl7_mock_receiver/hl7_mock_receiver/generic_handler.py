@@ -20,7 +20,10 @@ class GenericHandler(AbstractHandler):
 
     def reply(self) -> str:
         try:
-            logger.info("Received message: %s", self.incoming_message)
+            # Do not log the raw incoming message: HL7 v2 bodies contain a PID
+            # segment with patient demographics (PHI), and embedded CR/LF segment
+            # separators would also permit log-injection. Log only non-identifying
+            # metadata (message type + control ID) below, after parsing.
             msg = parse_message(self.incoming_message, find_groups=False)
             message_control_id = msg.msh.msh_10.value
             message_type = msg.msh.msh_9.to_er7()
