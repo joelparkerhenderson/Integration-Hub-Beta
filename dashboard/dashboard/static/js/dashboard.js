@@ -308,18 +308,23 @@
     const rowsHtml = retryRows
       .filter((row) => row && row.workflow_id)
       .map((row) => {
-        const wid = row.workflow_id;
+        // All values below originate from server-side metric/flow dimensions
+        // (ultimately derived from message-emitted workflow_id / queue values)
+        // and are interpolated into HTML, so every one must be escaped to
+        // prevent DOM-based XSS in an operator's browser.
+        const wid = escapeHtml(row.workflow_id);
         const delayClass = row.over_1m ? "critical" : (row.delay_seconds != null ? "warning" : "zero");
-        const delayDisplay = row.delay_display || "Metric unavailable";
-        const attemptDisplay = row.attempt != null ? String(row.attempt) : "—";
-        const queueDisplay = row.queue || "—";
-        const seenDisplay = row.timestamp ? String(row.timestamp).replace("T", " ").slice(0, 19) : "—";
-        const statusClass = row.status || "unknown";
+        const delayDisplay = escapeHtml(row.delay_display || "Metric unavailable");
+        const attemptDisplay = escapeHtml(row.attempt != null ? String(row.attempt) : "—");
+        const queueDisplay = escapeHtml(row.queue || "—");
+        const seenDisplay = escapeHtml(row.timestamp ? String(row.timestamp).replace("T", " ").slice(0, 19) : "—");
+        const statusClass = escapeHtml(row.status || "unknown");
+        const flowLabel = escapeHtml(row.flow_label || row.workflow_id);
         const statusText = row.over_1m ? "1 min +" : (row.delay_seconds != null ? "Observed" : "Unavailable");
 
         return `
           <tr data-retry-workflow-id="${wid}">
-            <td style="font-weight:600;">${row.flow_label || wid}</td>
+            <td style="font-weight:600;">${flowLabel}</td>
             <td class="text-end count-cell ${delayClass}" id="retry-delay-${wid}">${delayDisplay}</td>
             <td class="text-end" id="retry-attempt-${wid}">${attemptDisplay}</td>
             <td class="font-mono" style="font-size:0.68rem;" id="retry-queue-${wid}">${queueDisplay}</td>
