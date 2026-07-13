@@ -26,7 +26,7 @@ class AppConfig:
 
     @staticmethod
     def read_env_config() -> "AppConfig":
-        return AppConfig(
+        config = AppConfig(
             connection_string=_read_env("SERVICE_BUS_CONNECTION_STRING"),
             service_bus_namespace=_read_env("SERVICE_BUS_NAMESPACE"),
             ingress_queue_name=_read_required_env("INGRESS_QUEUE_NAME"),
@@ -42,6 +42,33 @@ class AppConfig:
                 _read_env("SQL_TRUST_SERVER_CERTIFICATE") or _DEFAULT_SQL_TRUST_SERVER_CERTIFICATE
             ),
             managed_identity_client_id=_read_env("MANAGED_IDENTITY_CLIENT_ID"),
+        )
+        _validate_sql_security(config.sql_encrypt, config.sql_trust_server_certificate)
+        return config
+
+
+def _is_truthy(value: str | None) -> bool:
+    return (value or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _validate_sql_security(encrypt: str, trust_server_certificate: str) -> None:
+    """Refuse to run with an unencrypted / cert-trusting SQL connection.
+
+    The secure defaults (Encrypt=Yes, TrustServerCertificate=No) can be
+    overridden via env vars, which is needed for the local dev stack (a
+    certless SQL container). To stop those insecure settings silently reaching
+    a higher environment, they are only permitted when ALLOW_INSECURE_SQL is
+    explicitly set — otherwise startup fails fast.
+    """
+    encrypt_disabled = encrypt.strip().lower() in ("no", "false", "0", "optional")
+    trust_enabled = trust_server_certificate.strip().lower() in ("yes", "true", "1")
+    if (encrypt_disabled or trust_enabled) and not _is_truthy(os.getenv("ALLOW_INSECURE_SQL")):
+        raise RuntimeError(
+            "Insecure SQL transport settings detected "
+            f"(SQL_ENCRYPT={encrypt!r}, SQL_TRUST_SERVER_CERTIFICATE={trust_server_certificate!r}). "
+            "Refusing to start: patient data would be sent unencrypted or without server-"
+            "certificate validation. Use Encrypt=Yes and TrustServerCertificate=No, or set "
+            "ALLOW_INSECURE_SQL=true to explicitly opt in for local development only."
         )
 
 

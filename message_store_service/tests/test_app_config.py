@@ -22,6 +22,7 @@ class TestAppConfig(unittest.TestCase):
                 "MSSQL_SA_PASSWORD": "secret",  # nosec B105 — test fixture, not real password
                 "SQL_ENCRYPT": "No",
                 "SQL_TRUST_SERVER_CERTIFICATE": "Yes",
+                "ALLOW_INSECURE_SQL": "true",  # explicit opt-in required for insecure SQL
                 "MANAGED_IDENTITY_CLIENT_ID": "my-mi-client-id",
             }
             return values.get(name)
@@ -99,6 +100,27 @@ class TestAppConfig(unittest.TestCase):
         with self.assertRaises(RuntimeError) as context:
             AppConfig.read_env_config()
         self.assertIn("Missing required configuration", str(context.exception))
+
+    @patch("message_store_service.app_config.os.getenv")
+    def test_read_env_config_rejects_insecure_sql_without_optin(self, mock_getenv: MagicMock) -> None:
+        def getenv_side_effect(name: str) -> Optional[str]:
+            values = {
+                "SERVICE_BUS_CONNECTION_STRING": "conn_str",
+                "INGRESS_QUEUE_NAME": "queue",
+                "MICROSERVICE_ID": "microservice_id",
+                "SQL_SERVER": "myserver.database.windows.net",
+                "SQL_DATABASE": "IntegrationHub",
+                "SQL_ENCRYPT": "No",
+                "SQL_TRUST_SERVER_CERTIFICATE": "Yes",
+                # ALLOW_INSECURE_SQL intentionally not set
+            }
+            return values.get(name)
+
+        mock_getenv.side_effect = getenv_side_effect
+
+        with self.assertRaises(RuntimeError) as context:
+            AppConfig.read_env_config()
+        self.assertIn("Insecure SQL transport settings", str(context.exception))
 
 
 if __name__ == "__main__":

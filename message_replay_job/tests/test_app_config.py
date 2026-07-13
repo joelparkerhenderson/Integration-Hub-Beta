@@ -20,6 +20,7 @@ class TestAppConfig(unittest.TestCase):
                 "MSSQL_SA_PASSWORD": "secret",  # nosec B105 — test fixture, not real password
                 "SQL_ENCRYPT": "No",
                 "SQL_TRUST_SERVER_CERTIFICATE": "Yes",
+                "ALLOW_INSECURE_SQL": "true",  # explicit opt-in required for insecure SQL
                 "MANAGED_IDENTITY_CLIENT_ID": "my-mi-client-id",
                 "REPLAY_BATCH_SIZE": "500",
             }
